@@ -1,11 +1,52 @@
-import ChessboardView from "./chessboard";
+import Link from "next/link";
 
 export default function Home() {
+  const primaryLinks = [
+    {
+      href: "/friends",
+      title: "Friends",
+      description: "Manage your friend list and launch peer-to-peer challenges.",
+    },
+    {
+      href: "/play?mode=peer",
+      title: "Peer-to-Peer Game",
+      description: "Play a legal-rules chess game versus a selected friend.",
+    },
+    {
+      href: "/play?mode=broadcast",
+      title: "Broadcast Game",
+      description: "Host a game that spectators can discover and watch.",
+    },
+    {
+      href: "/broadcast",
+      title: "Watch Broadcasts",
+      description: "See active games and join as a spectator.",
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-zinc-100 p-6">
-      <main className="mx-auto flex min-h-[calc(100vh-3rem)] w-full max-w-3xl items-center justify-center rounded-2xl bg-white p-6 shadow-sm">
-        <ChessboardView />
-      </main>
+    <div className="space-y-6">
+      <section className="surface-card p-6">
+        <h1 className="text-3xl font-bold tracking-tight">Campus Chess Frontend</h1>
+        <p className="mt-3 max-w-2xl text-sm muted-text">
+          This build is frontend-only. Auth, friend management, game state, and
+          broadcast flows are wired to local mock services with TODO markers for
+          future Rust backend networking integration.
+        </p>
+      </section>
+
+      <section className="grid gap-4 md:grid-cols-2">
+        {primaryLinks.map((link) => (
+          <Link
+            key={link.href}
+            href={link.href}
+            className="surface-card p-5 transition hover:-translate-y-0.5"
+          >
+            <h2 className="text-base font-semibold">{link.title}</h2>
+            <p className="mt-2 text-sm muted-text">{link.description}</p>
+          </Link>
+        ))}
+      </section>
     </div>
   );
 }
