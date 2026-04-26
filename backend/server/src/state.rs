@@ -1,2 +1,2 @@
 pub mod app_state;
-mod game_state;
+pub(crate) mod game_state;

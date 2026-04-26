@@ -11,7 +11,7 @@ pub type SharedState = Arc<Mutex<AppState>>;
 pub struct ClientHandle {
     pub user_id: UserId,
     pub username: String,
-    pub tx: mpsc::Sender<ServerMessage>,
+    pub tx: mpsc::UnboundedSender<ServerMessage>,
 }
 
 pub struct AppState {

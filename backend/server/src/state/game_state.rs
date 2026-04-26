@@ -24,5 +24,19 @@ impl Game {
         }
     }
 
-    // recipients func maybe
+    pub fn recipients(&self) -> Vec<UserId> {
+        let mut recipients = Vec::new();
+        
+        if let Some(user_id) = &self.white {
+            recipients.push(user_id.clone());
+        }
+        
+        if let Some(user_id) = &self.black {
+            recipients.push(user_id.clone());
+        }
+        
+        recipients.extend(self.spectators.iter().cloned());
+        
+        recipients
+    }
 }

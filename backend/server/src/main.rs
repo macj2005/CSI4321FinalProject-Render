@@ -15,5 +15,6 @@ async fn main() -> anyhow::Result<()> {
 
     loop {
         // TODO: literally everything
+        // USE client_handler in here
     }
 }
