@@ -1,6 +1,16 @@
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 use crate::model::ids::{GameId, UserId};
-use crate::model::game::GameStatus;
+use crate::model::game::{GameStatus, Move};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ClientMessage {
+    Login { username: String },
+    CreateGame,
+    JoinGame { game_id: GameId },
+    MakeMove { game_id: GameId, mv: Move },
+    SendChat { game_id: GameId, text: String },
+    SpectateGame { game_id: GameId },
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ServerMessage {

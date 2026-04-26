@@ -4,5 +4,5 @@ use serde::{Deserialize, Serialize};
 pub enum DisconnectReason {
     Timeout,
     InvalidMessage,
-    ServerShutdown,
+    ServerShutdown, // or etc
 }
