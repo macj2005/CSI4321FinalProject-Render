@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Chessboard } from "react-chessboard";
 import { getGameById, joinGameAsViewer } from "@/lib/frontend-api";
 import type { ChessGameRecord } from "@/lib/frontend-api";
@@ -20,6 +20,11 @@ export default function WatchGameClient({ gameId }: { gameId: string }) {
   const [game, setGame] = useState<ChessGameRecord | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
+  const [chatInput, setChatInput] = useState("");
+  const [chatMessages, setChatMessages] = useState<
+    Array<{ sender: string; text: string; sentAt: string }>
+  >([]);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   const refreshGame = useCallback(async () => {
     try {
@@ -67,18 +72,44 @@ export default function WatchGameClient({ gameId }: { gameId: string }) {
     };
   }, [gameId, refreshGame]);
 
+  useEffect(() => {
+    const chatBox = chatScrollRef.current;
+    if (!chatBox) {
+      return;
+    }
+    chatBox.scrollTop = chatBox.scrollHeight;
+  }, [chatMessages]);
+
+  function handleSendChat() {
+    if (!chatInput.trim()) {
+      return;
+    }
+    setChatMessages((current) => [
+      ...current,
+      {
+        sender: "Viewer",
+        text: chatInput.trim(),
+        sentAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      },
+    ]);
+    setChatInput("");
+    // TODO: Replace with Rust backend realtime chat for spectators.
+  }
+
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(320px,560px)_minmax(260px,1fr)]">
+    <div className="grid gap-6 lg:grid-cols-[minmax(260px,760px)_minmax(420px,1fr)] xl:grid-cols-[minmax(280px,780px)_minmax(500px,1fr)]">
       <section className="surface-card p-4 md:p-6">
         <h1 className="mb-2 text-xl font-bold">Spectator View</h1>
         <p className="mb-4 text-sm muted-text">Read-only live board for broadcast game {gameId}</p>
         {isLoading ? <p className="text-sm muted-text">Loading game...</p> : null}
         {game ? (
-          <div className="mx-auto w-full max-w-[560px]">
+          <div className="w-full max-w-[560px]">
             <Chessboard
-              id={`spectator-board-${game.id}`}
-              position={game.fen}
-              arePiecesDraggable={false}
+              options={{
+                id: `spectator-board-${game.id}`,
+                position: game.fen.split(" ")[0] ?? game.fen,
+                allowDragging: false,
+              }}
             />
           </div>
         ) : null}
@@ -114,7 +145,7 @@ export default function WatchGameClient({ gameId }: { gameId: string }) {
         <section className="surface-card p-5">
           <h2 className="text-base font-semibold">Move History</h2>
           {game && game.moveHistory.length > 0 ? (
-            <ol className="mt-2 max-h-80 space-y-1 overflow-auto text-sm">
+            <ol className="mt-2 max-h-40 space-y-1 overflow-auto text-sm">
               {game.moveHistory.map((move, index) => (
                 <li key={`${move}-${index}`}>
                   {index + 1}. {move}
@@ -124,6 +155,46 @@ export default function WatchGameClient({ gameId }: { gameId: string }) {
           ) : (
             <p className="mt-2 text-sm muted-text">No moves yet.</p>
           )}
+        </section>
+
+        <section className="surface-card p-5">
+          <h2 className="text-base font-semibold">Live Chat</h2>
+          <p className="mt-2 text-xs muted-text">
+            TODO: Connect this spectator chat to Rust backend realtime messaging.
+          </p>
+          <div ref={chatScrollRef} className="mt-3 max-h-64 space-y-2 overflow-auto rounded border border-slate-200 bg-slate-50 p-2">
+            {chatMessages.length === 0 ? (
+              <p className="text-sm muted-text">No messages yet.</p>
+            ) : (
+              chatMessages.map((message, index) => (
+                <div key={`${message.sentAt}-${index}`} className="rounded bg-white px-2 py-1 text-sm">
+                  <p className="font-medium">
+                    {message.sender}{" "}
+                    <span className="text-xs font-normal muted-text">{message.sentAt}</span>
+                  </p>
+                  <p>{message.text}</p>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="mt-3 flex gap-2">
+            <input
+              type="text"
+              value={chatInput}
+              onChange={(event) => setChatInput(event.target.value)}
+              className="input-field"
+              placeholder="Type a message..."
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  handleSendChat();
+                }
+              }}
+            />
+            <button type="button" className="btn-secondary px-3 py-2 text-sm" onClick={handleSendChat}>
+              Send
+            </button>
+          </div>
         </section>
 
         {errorMessage ? <section className="status-error p-4 text-sm">{errorMessage}</section> : null}

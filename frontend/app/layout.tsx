@@ -27,6 +27,7 @@ export default function RootLayout({
     { href: "/", label: "Home" },
     { href: "/mode", label: "Play Modes" },
     { href: "/friends", label: "Friends" },
+    { href: "/test", label: "Test Mode" },
     { href: "/play?mode=peer", label: "Peer Game" },
     { href: "/play?mode=broadcast", label: "Broadcast Game" },
     { href: "/broadcast", label: "Watch Games" },

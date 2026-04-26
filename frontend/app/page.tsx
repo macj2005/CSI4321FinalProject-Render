@@ -22,6 +22,11 @@ export default function Home() {
       title: "Watch Broadcasts",
       description: "See active games and join as a spectator.",
     },
+    {
+      href: "/test",
+      title: "Test Chess Logic",
+      description: "Use a dedicated sandbox to test moves, legal-move generation, and FEN states.",
+    },
   ];
 
   return (
