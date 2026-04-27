@@ -3,6 +3,9 @@ use common::model::ids::{GameId, UserId};
 
 use std::collections::HashSet;
 
+/// Struct that holds data for each game instance.
+/// Uses Forsyth-Edwards Notation (fen) to uniquely represent the 
+///  chessboard game state in one string. Lookup how to do that
 pub struct Game {
     pub id: GameId,
     pub white: Option<UserId>,

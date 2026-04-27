@@ -2,9 +2,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use common::protocol::messages::{ClientMessage, ServerMessage};
+use crate::handlers::chat_handler::send_chat;
 use crate::state::app_state::SharedState;
+use crate::handlers::error_handler::send_error;
+use crate::handlers::login_handler::*;
+use crate::handlers::game_handler::*;
+use crate::handlers::spectator_handler::spectate_game;
 
-async fn handle_client(stream: TcpStream, state: SharedState) -> anyhow::Result<()> {
+pub(crate) async fn handle_client(stream: TcpStream, state: SharedState) -> anyhow::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
 
@@ -37,13 +42,40 @@ async fn handle_client(stream: TcpStream, state: SharedState) -> anyhow::Result<
         let msg: ClientMessage = match serde_json::from_str(&line) {
             Ok(json) => json,
             Err(e) => {
-                handlers::send_error();
+                send_error(&tx, &format!("Invalid JSON: {e}"));
                 continue;
             }
         };
         
         match msg {
-            
+            ClientMessage::Login { username } => {
+                current_user =
+                    Some(login(state.clone(), tx.clone(), username).await);
+            }
+            ClientMessage::CreateGame => {
+                create_game(state.clone(), tx.clone(), current_user.clone()).await;
+            }
+            ClientMessage::JoinGame { game_id } => {
+                join_game(state.clone(), tx.clone(), current_user.clone(), game_id).await;
+            }
+            ClientMessage::MakeMove { game_id, mv} => {
+                make_move(state.clone(), tx.clone(), current_user.clone(), game_id, mv).await;
+            }
+            ClientMessage::SendChat { game_id, text } => {
+                send_chat(state.clone(), tx.clone(), current_user.clone(), game_id, text).await;
+            }
+            ClientMessage::SpectateGame { game_id } => {
+                spectate_game(state.clone(), tx.clone(), current_user.clone(), game_id).await;
+            }
         }
     }
+    
+    if let Some(user_id) = current_user {
+        let mut state = state.lock().await;
+        state.remove_client(&user_id);
+    }
+    
+    writer_task.abort();
+    
+    Ok(())
 }

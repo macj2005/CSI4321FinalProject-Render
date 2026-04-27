@@ -5,8 +5,8 @@ use common::model::ids::{GameId, UserId};
 use common::protocol::messages::ServerMessage;
 use crate::state::game_state::Game;
 
-pub type SharedState = Arc<Mutex<AppState>>;
-
+/// struct that defines each client connecting to the game server.
+/// Used for both spectators and players.
 #[derive(Clone)]
 pub struct ClientHandle {
     pub user_id: UserId,
@@ -14,6 +14,10 @@ pub struct ClientHandle {
     pub tx: mpsc::UnboundedSender<ServerMessage>,
 }
 
+/// The global struct that defines all shared app data.
+/// Only one will be created, and it will be protected by an Arc/Mutex.
+/// - Uses next_user_id and next_game_id to generate unique ids. Starts at 1.
+/// - Has a HashMap of clients and games, identified by the corresponding ID type.
 pub struct AppState {
     pub next_user_id: usize, // can be usize instead of UserId because its just iterating
     pub next_game_id: usize,
@@ -51,3 +55,8 @@ impl AppState {
         }
     }
 }
+
+/// The ultimate shared game state of the entire app.
+/// An AppState struct wrapped in thread safe Arc/Mutex.
+/// Only one of these will be alive at a time.
+pub type SharedState = Arc<Mutex<AppState>>;
