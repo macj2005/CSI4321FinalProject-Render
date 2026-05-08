@@ -89,6 +89,51 @@ async fn get_game(
     Ok(Json(game_to_response(game)))
 }
 
+/// PATCH: update game
+async fn update_game(
+    State(state): State<SharedState>,
+    Path(game_id): Path<String>,
+    Json(payload): Json<UpdateGameRequest>,
+) -> Result<Json<GameResponse>, (StatusCode, Json<ErrorResponse>)> {
+    if payload.turn != "w" && payload.turn != "b" {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                error: "turn must be either 'w' or 'b'".to_string(),
+            }),
+        ));
+    }
+
+    let next_status = parse_frontend_status(&payload.status).ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                error: "Status must be 'active' or 'finished'".to_string(),
+            }),
+        )
+    })?;
+
+    let mut state = state.lock().await;
+    let game_id = GameId(game_id);
+
+    let game = state.games.get_mut(&game_id).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(ErrorResponse {
+                error: "Game not found".to_string(),
+            }),
+        )
+    })?;
+
+    game.fen = payload.fen;
+    game.turn = payload.turn;
+    game.move_history = payload.move_history;
+    game.status = next_status;
+    game.touch();
+
+    Ok(Json(game_to_response(game)))
+}
+
 /// GET: get the list of broadcasted games
 async fn list_broadcast_games(
     State(state): State<SharedState>,
@@ -112,6 +157,6 @@ async fn list_broadcast_games(
 pub fn routes() -> Router<SharedState> {
     Router::new()
         .route("/api/games", post(create_game))
-        .route("/api/games/:gameId", get(get_game))
+        .route("/api/games/:gameId", get(get_game).patch(update_game))
         .route("/api/games/broadcast", get(list_broadcast_games))
 }

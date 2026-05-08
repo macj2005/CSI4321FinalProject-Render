@@ -14,6 +14,15 @@ pub struct CreateGameRequest {
     pub peer_friend_name: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateGameRequest {
+    pub fen: String,
+    pub turn: String,
+    pub move_history: Vec<String>,
+    pub status: String,
+}
+
 /// struct outlining the JSON response for the game endpoint.
 /// some info may not be used, but I wanted to be more thorough
 #[derive(Serialize)]
@@ -105,5 +114,13 @@ pub fn game_to_response(game: &Game) -> GameResponse {
         created_at: game.created_at.clone(),
         updated_at: game.updated_at.clone(),
 
+    }
+}
+
+pub fn parse_frontend_status(status: &str) -> Option<GameStatus> {
+    match status {
+        "active" => Some(GameStatus::InProgress),
+        "finished" => Some(GameStatus::Resigned),
+        _ => None,
     }
 }
