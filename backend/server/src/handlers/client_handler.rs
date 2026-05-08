@@ -1,3 +1,7 @@
+/// NOTE: the entire handlers module is legacy code
+/// This was implemented assuming we would use a TCP connection rather than HTTP/websocket
+/// TODO: Lowkey delete this later
+
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;

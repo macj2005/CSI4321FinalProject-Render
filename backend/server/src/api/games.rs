@@ -1,48 +1,14 @@
 use std::time::SystemTime;
-use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
+use axum::{extract::{State, Path}, http::StatusCode, routing::post, Json, Router};
+use axum::routing::get;
 use serde::{Deserialize, Serialize};
 use common::model::game::GameStatus;
-use common::model::ids::UserId;
+use common::model::ids::{GameId, UserId};
 use crate::state::app_state::SharedState;
 use crate::state::game_state::Game;
+use crate::api::games_functions::*;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateGameRequest {
-    pub mode: String,
-    pub title: Option<String>,
-    pub host_name: String,
-    pub host_user_id: Option<String>,
-    pub peer_friend_id: Option<String>,
-    pub peer_friend_name: Option<String>,
-}
-
-/// struct outlining the JSON response for the game endpoint.
-/// some info may not be used, but I wanted to be more thorough
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GameResponse {
-    pub id: String,
-    pub title: String,
-    pub mode: String, // can be either 'peer' (not live) or 'broadcast' (live)
-    pub status: String,
-    pub host_user_id: String,
-    pub host_name: String,
-    pub peer_friend_id: Option<String>,
-    pub peer_friend_name: Option<String>,
-    pub fen: String,
-    pub turn: String, // either 'w' or 'b'
-    pub move_history: Vec<String>,
-    pub viewer_count: usize,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Serialize)]
-pub struct ErrorResponse {
-    pub error: String,
-}
-
+/// POST: create a game
 async fn create_game(
     State(state): State<SharedState>,
     Json(payload): Json<CreateGameRequest>,
@@ -74,93 +40,78 @@ async fn create_game(
         .map(UserId)
         .unwrap_or_else(|| state.new_user_id());
 
-    let game_id = state.new_game_id();
-    let game = Game::new(game_id.clone(), host_user_id.clone());
-
-    // IMPORTANT: add game to the games list in the SharedState
-    state.games.insert(game_id.clone(), game);
-
     let title = infer_title(
         &mode,
         payload.title.as_deref(),
         &host_name,
-        payload.peer_friend_id.as_deref(),
+        payload.peer_friend_name.as_deref(),
     );
 
-    let now = iso_now();
+    let game_id = state.new_game_id();
+    let game = Game::new(
+        game_id.clone(),
+        host_user_id.clone(),
+        host_name.clone(),
+        mode.clone(),
+        title.clone(),
+        payload.peer_friend_id.clone(),
+        payload.peer_friend_name.clone(),
+    );
+
+    // IMPORTANT: add game to the games list in the SharedState
+    state.games.insert(game_id.clone(), game);
+
+    let created_game = state.games.get(&game_id).unwrap();
 
     Ok((
         StatusCode::CREATED,
-        Json(GameResponse {
-            id: game_id.0,
-            title,
-            mode,
-            status: frontend_status(&GameStatus::WaitingForPlayer),
-            host_user_id: host_user_id.0,
-            host_name,
-            peer_friend_id: payload.peer_friend_id,
-            peer_friend_name: payload.peer_friend_name,
-            fen: "startpos".to_string(),
-            turn: "w".to_string(),
-            move_history: vec![],
-            viewer_count: 0,
-            created_at: now.clone(),
-            updated_at: now,
-        }),
+        Json(game_to_response(created_game)),
     ))
 }
 
-fn infer_title(
-    mode: &str,
-    explicit_title: Option<&str>,
-    host_name: &str,
-    peer_friend_name: Option<&str>,
-) -> String {
-    // if user specifies a title
-    if let Some(title) = explicit_title {
-        let trimmed = title.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
-        }
-    }
+/// GET: get game
+async fn get_game(
+    State(state): State<SharedState>,
+    Path(game_id): Path<String>,
+) -> Result<Json<GameResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let state = state.lock().await;
+    let game_id = GameId(game_id);
 
-    // if its a broadcast, state so in title
-    if mode == "broadcast" {
-        return format!("{host_name}'s broadcast");
-    }
+    let game = state.games.get(&game_id).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(ErrorResponse {
+                error: "Game not found".to_string(),
+            }),
+        )
+    })?;
 
-    // if another user is connected
-    if let Some(friend_name) = peer_friend_name {
-        let trimmed = friend_name.trim();
-        if !trimmed.is_empty() {
-            return format!("{host_name} vs {trimmed}");
-        }
-    }
-
-    // generic title
-    format!("{host_name}'s game")
+    Ok(Json(game_to_response(game)))
 }
 
-// communicates 'active' or 'finished' game status to frontend
-fn frontend_status(status: &GameStatus) -> String {
-    match status {
-        GameStatus::WaitingForPlayer | GameStatus::InProgress | GameStatus::Check => {
-            "active".to_string()
-        }
-        GameStatus::Checkmate |
-        GameStatus::Stalemate |
-        GameStatus::Draw |
-        GameStatus::Resigned => "finished".to_string(),
-    }
-}
+/// GET: get the list of broadcasted games
+async fn list_broadcast_games(
+    State(state): State<SharedState>,
+) -> Json<Vec<GameResponse>> {
+    let state = state.lock().await;
 
-fn iso_now() -> String {
-    let now = SystemTime::now();
-    format!("{now:?}")
+
+    let games = state
+        .games
+        .values()
+        .filter(|game| game.mode == "broadcast")
+        .filter(|game| frontend_status(&game.status) == "active")
+        .map(game_to_response)
+        .collect::<Vec<_>>();
+
+    Json(games)
 }
 
 /// routes function. Determines what is exposed on what route for what method.
 /// linked to api.rs for the master route
 pub fn routes() -> Router<SharedState> {
-    Router::new().route("/api/games", post(create_game))
+    Router::new()
+        .route("/api/games", post(create_game))
+        .route("/api/games/:gameId", get(get_game))
+        .route("/api/games/broadcast", get(list_broadcast_games))
 }

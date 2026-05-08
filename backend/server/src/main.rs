@@ -11,11 +11,12 @@ pub mod api;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind("0.0.0.0:8080").await?;
-    //let state: SharedState = Arc::new(Mutex::new(AppState::new()));
+    let state: SharedState = Arc::new(Mutex::new(AppState::new()));
 
     println!("HTTP server listening on: {}", listener.local_addr()?);
 
-    axum::serve(listener, api::app()).await?;
+    let app = api::app().with_state(state);
+    axum::serve(listener, app).await?;
 
     Ok(())
 }

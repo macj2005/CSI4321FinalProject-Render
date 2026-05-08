@@ -1,5 +1,6 @@
 use axum::{routing::post, Json, Router};
 use serde::{Deserialize, Serialize };
+use crate::state::app_state::SharedState;
 
 #[derive(Deserialize)]
 pub struct LoginRequest {
@@ -21,6 +22,6 @@ async fn login(Json(payload): Json<LoginRequest>) -> Json<LoginResponse> {
     })
 }
 
-pub fn routes() -> Router {
+pub fn routes() -> Router<SharedState> {
     Router::new().route("/api/login", post(login))
 }
