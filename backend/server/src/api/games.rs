@@ -1,8 +1,8 @@
 use std::time::SystemTime;
 use axum::{extract::{State, Path}, http::StatusCode, routing::post, Json, Router};
-use axum::routing::get;
+use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
-use common::model::game::GameStatus;
+use common::model::game::{GameStatus, Move};
 use common::model::ids::{GameId, UserId};
 use crate::state::app_state::SharedState;
 use crate::state::game_state::Game;
@@ -152,11 +152,127 @@ async fn list_broadcast_games(
     Json(games)
 }
 
+/// POST: join game
+async fn join_game(
+    State(state): State<SharedState>,
+    Path(game_id): Path<String>,
+    Json(payload): Json<JoinGameRequest>,
+) -> Result<Json<GameResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let mut state = state.lock().await;
+    let game_id = GameId(game_id);
+    let joining_user_id = UserId(payload.user_id);
+
+    let game = state.games.get_mut(&game_id).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(ErrorResponse {
+                error: "Game not found".to_string(),
+            }),
+        )
+    })?;
+
+    if game.black.is_some() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                error: "Game already has two players".to_string(),
+            }),
+        ));
+    }
+
+    if game.white.as_ref() == Some(&joining_user_id) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                error: "You cannot join your own game".to_string(),
+            }),
+        ));
+    }
+
+    game.black = Some(joining_user_id);
+    game.status = GameStatus::InProgress;
+    game.touch();
+
+    Ok(Json(game_to_response(game)))
+}
+
+/// POST: make a move
+async fn make_move(
+    State(state): State<SharedState>,
+    Path(game_id): Path<String>,
+    Json(payload): Json<MakeMoveRequest>,
+) -> Result<Json<GameResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let mut state = state.lock().await;
+    let mut game_id = GameId(game_id);
+    let user_id = UserId(payload.user_id);
+
+    let game = state.games.get_mut(&game_id).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(ErrorResponse {
+                error: "Game not found".to_string(),
+            }),
+        )
+    })?;
+
+    let is_white = game.white.as_ref() == Some(&user_id);
+    let is_black = game.black.as_ref() == Some(&user_id);
+
+    if !is_white && !is_black {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(ErrorResponse {
+                error: "Only players in the game can make moves".to_string(),
+            }),
+        ));
+    }
+
+    // if the request comes from the player out of turn
+    let expected_player_is_white = game.turn == "w";
+    if expected_player_is_white && !is_white {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                error: "It is white's turn".to_string(),
+            }),
+        ));
+    }
+
+    // if the request comes from the player out of turn, in the other case
+    if !expected_player_is_white && !is_black {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                error: "It is black's turn".to_string(),
+            }),
+        ));
+    }
+
+    let mv = Move {
+        from: payload.from,
+        to: payload.to,
+        promotion: payload.promotion,
+    };
+
+    let move_text = move_to_string(&mv);
+
+    game.fen = fake_apply_move(&game.fen, &mv);
+    game.move_history.push(move_text);
+    game.turn = next_turn(&game.turn);
+    game.status = GameStatus::InProgress;
+    game.touch();
+
+    Ok(Json(game_to_response(game)))
+}
+
 /// routes function. Determines what is exposed on what route for what method.
 /// linked to api.rs for the master route
 pub fn routes() -> Router<SharedState> {
     Router::new()
         .route("/api/games", post(create_game))
         .route("/api/games/:gameId", get(get_game).patch(update_game))
+        .route("/api/games/:gameId/join", post(update_game))
+        .route("/api/games/:gameId/move", post(make_move))
         .route("/api/games/broadcast", get(list_broadcast_games))
+
 }
