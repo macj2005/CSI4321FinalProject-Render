@@ -13,7 +13,11 @@ function getErrorMessage(error: unknown): string {
 }
 
 function formatTimestamp(value: string): string {
-  return new Date(value).toLocaleString();
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleString();
 }
 
 export default function WatchGameClient({ gameId }: { gameId: string }) {
