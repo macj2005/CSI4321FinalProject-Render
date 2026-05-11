@@ -271,7 +271,7 @@ pub fn routes() -> Router<SharedState> {
     Router::new()
         .route("/api/games", post(create_game))
         .route("/api/games/:gameId", get(get_game).patch(update_game))
-        .route("/api/games/:gameId/join", post(update_game))
+        .route("/api/games/:gameId/join", post(join_game))
         .route("/api/games/:gameId/move", post(make_move))
         .route("/api/games/broadcast", get(list_broadcast_games))
 
