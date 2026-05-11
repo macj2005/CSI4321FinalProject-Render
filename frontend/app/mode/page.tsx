@@ -1,6 +1,10 @@
+"use client";
+
 import Link from "next/link";
+import { useAuthGuard } from "@/lib/use-auth-guard";
 
 export default function ModeSelectionPage() {
+  const { isChecking } = useAuthGuard();
   const options = [
     {
       href: "/friends",
@@ -27,6 +31,14 @@ export default function ModeSelectionPage() {
       cta: "Open broadcast lobby",
     },
   ];
+
+  if (isChecking) {
+    return (
+      <section className="surface-card p-6">
+        <p className="text-sm muted-text">Loading play modes...</p>
+      </section>
+    );
+  }
 
   return (
     <div className="space-y-6">

@@ -4,6 +4,7 @@ import {
   positionToFen,
   tryMove,
 } from "@/lib/chess";
+import { AUTH_COOKIE_NAME } from "@/lib/auth-cookie";
 import type { Color } from "@/lib/chess";
 
 export type GameMode = "peer" | "broadcast";
@@ -84,8 +85,6 @@ const STORAGE_KEYS = {
   games: "chess-frontend-games",
   friends: "chess-frontend-friends",
 } as const;
-
-const BROADCAST_TITLE_SUFFIX = "'s broadcast";
 
 function rustProxyPath(path: string): string {
   if (!path.startsWith("/")) {
@@ -190,6 +189,17 @@ function writeStorage<T>(key: string, value: T): void {
     return;
   }
   window.localStorage.setItem(key, JSON.stringify(value));
+}
+
+function writeAuthCookie(isAuthenticated: boolean): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  if (isAuthenticated) {
+    document.cookie = `${AUTH_COOKIE_NAME}=1; Path=/; Max-Age=2592000; SameSite=Lax`;
+    return;
+  }
+  document.cookie = `${AUTH_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`;
 }
 
 function toUserProfile(user: StoredUser): UserProfile {
@@ -314,20 +324,6 @@ function normalizeIdentity(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function inferGameTitle(input: CreateGameInput): string {
-  const explicitTitle = input.title?.trim();
-  if (explicitTitle) {
-    return explicitTitle;
-  }
-  if (input.mode === "broadcast") {
-    return `${input.hostName}${BROADCAST_TITLE_SUFFIX}`;
-  }
-  if (input.peerFriendName?.trim()) {
-    return `${input.hostName} vs ${input.peerFriendName.trim()}`;
-  }
-  return `${input.hostName}'s game`;
-}
-
 // TODO: Replace localStorage with Rust backend auth registration API.
 export async function signUpUser(input: SignUpInput): Promise<UserProfile> {
   ensureSeedData();
@@ -363,6 +359,7 @@ export async function signUpUser(input: SignUpInput): Promise<UserProfile> {
   users.push(newUser);
   writeStorage(STORAGE_KEYS.users, users);
   writeStorage(STORAGE_KEYS.session, { userId: newUser.id });
+  writeAuthCookie(true);
   return toUserProfile(newUser);
 }
 
@@ -383,6 +380,7 @@ export async function loginUser(input: LoginInput): Promise<UserProfile> {
   }
 
   writeStorage(STORAGE_KEYS.session, { userId: user.id });
+  writeAuthCookie(true);
   return toUserProfile(user);
 }
 
@@ -392,18 +390,26 @@ export async function getSessionUser(): Promise<UserProfile | null> {
 
   const session = readStorage<StoredSession>(STORAGE_KEYS.session, { userId: null });
   if (!session.userId) {
+    writeAuthCookie(false);
     return null;
   }
 
   const users = readStorage<StoredUser[]>(STORAGE_KEYS.users, []);
   const user = users.find((candidate) => candidate.id === session.userId);
-  return user ? toUserProfile(user) : null;
+  if (!user) {
+    writeStorage(STORAGE_KEYS.session, { userId: null });
+    writeAuthCookie(false);
+    return null;
+  }
+  writeAuthCookie(true);
+  return toUserProfile(user);
 }
 
 // TODO: Replace localStorage with Rust backend session/logout API.
 export async function logoutUser(): Promise<void> {
   ensureSeedData();
   writeStorage(STORAGE_KEYS.session, { userId: null });
+  writeAuthCookie(false);
 }
 
 // Wired to Rust backend via Next.js proxy: POST /api/games then PATCH /api/games/:id
@@ -465,12 +471,26 @@ export async function addFriend(displayName: string): Promise<FriendProfile> {
     throw new Error("Friend name cannot be empty.");
   }
 
+  // Get current user to prevent adding yourself
+  const currentUser = await getSessionUser();
+  if (currentUser && normalizeIdentity(currentUser.username) === normalizeIdentity(normalized)) {
+    throw new Error("You cannot add yourself as a friend.");
+  }
+
   const friends = readStorage<FriendProfile[]>(STORAGE_KEYS.friends, []);
   const duplicate = friends.find(
     (friend) => normalizeIdentity(friend.displayName) === normalizeIdentity(normalized),
   );
   if (duplicate) {
     throw new Error("That friend already exists in your list.");
+  }
+
+  const users = readStorage<StoredUser[]>(STORAGE_KEYS.users, []);
+  const existingUser = users.find(
+    (user) => normalizeIdentity(user.username) === normalizeIdentity(normalized),
+  );
+  if (!existingUser) {
+    throw new Error("No registered user exists with that username.");
   }
 
   const newFriend: FriendProfile = {
@@ -483,6 +503,58 @@ export async function addFriend(displayName: string): Promise<FriendProfile> {
   friends.push(newFriend);
   writeStorage(STORAGE_KEYS.friends, friends);
   return newFriend;
+}
+
+// TODO: Replace localStorage with Rust backend remove-friend API.
+export async function removeFriend(friendId: string): Promise<void> {
+  ensureSeedData();
+  const friends = readStorage<FriendProfile[]>(STORAGE_KEYS.friends, []);
+  const nextFriends = friends.filter((friend) => friend.id !== friendId);
+  if (nextFriends.length === friends.length) {
+    throw new Error("Friend not found.");
+  }
+  writeStorage(STORAGE_KEYS.friends, nextFriends);
+}
+
+// TODO: Replace localStorage with Rust backend profile update API.
+export async function updateSessionUsername(nextUsername: string): Promise<UserProfile> {
+  ensureSeedData();
+  const session = readStorage<StoredSession>(STORAGE_KEYS.session, { userId: null });
+  if (!session.userId) {
+    throw new Error("You must be logged in to update your profile.");
+  }
+
+  const username = nextUsername.trim();
+  if (!username) {
+    throw new Error("Username cannot be empty.");
+  }
+
+  const users = readStorage<StoredUser[]>(STORAGE_KEYS.users, []);
+  const index = users.findIndex((candidate) => candidate.id === session.userId);
+  if (index < 0) {
+    writeStorage(STORAGE_KEYS.session, { userId: null });
+    writeAuthCookie(false);
+    throw new Error("Session is invalid. Please log in again.");
+  }
+
+  const duplicate = users.some(
+    (candidate, candidateIndex) =>
+      candidateIndex !== index &&
+      normalizeIdentity(candidate.username) === normalizeIdentity(username),
+  );
+  if (duplicate) {
+    throw new Error("That username is already in use.");
+  }
+
+  const updatedUser: StoredUser = {
+    ...users[index],
+    username,
+  };
+  users[index] = updatedUser;
+  writeStorage(STORAGE_KEYS.users, users);
+  writeStorage(STORAGE_KEYS.session, { userId: updatedUser.id });
+  writeAuthCookie(true);
+  return toUserProfile(updatedUser);
 }
 
 // Wired to Rust backend via Next.js proxy: GET /api/games/broadcast

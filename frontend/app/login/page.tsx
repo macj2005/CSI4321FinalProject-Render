@@ -1,14 +1,27 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useState } from "react";
-import { loginUser } from "@/lib/frontend-api";
+import { useRouter } from "next/navigation";
+import { FormEvent, useEffect, useState } from "react";
+import { getSessionUser, loginUser } from "@/lib/frontend-api";
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unexpected login error.";
 }
 
+function getPostAuthPath(): string {
+  if (typeof window === "undefined") {
+    return "/profile";
+  }
+  const nextPath = new URLSearchParams(window.location.search).get("next");
+  if (!nextPath || !nextPath.startsWith("/")) {
+    return "/profile";
+  }
+  return nextPath;
+}
+
 export default function LoginPage() {
+  const router = useRouter();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -25,6 +38,8 @@ export default function LoginPage() {
       const user = await loginUser({ identifier, password });
       setSuccessMessage(`Welcome back, ${user.username}.`);
       setPassword("");
+      router.push(getPostAuthPath());
+      router.refresh();
     } catch (error) {
       setErrorMessage(getErrorMessage(error));
     } finally {
@@ -32,11 +47,24 @@ export default function LoginPage() {
     }
   }
 
+  useEffect(() => {
+    let isMounted = true;
+    void getSessionUser().then((user) => {
+      if (!isMounted || !user) {
+        return;
+      }
+      router.replace(getPostAuthPath());
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [router]);
+
   return (
     <section className="mx-auto w-full max-w-xl surface-card p-6">
       <h1 className="text-2xl font-bold">Login</h1>
       <p className="mt-2 text-sm muted-text">
-        Log in with your username or email to host games and broadcasts.
+        Log in with your username or email to continue to your profile and game modes.
       </p>
 
       <form className="mt-6 space-y-4" onSubmit={handleSubmit}>

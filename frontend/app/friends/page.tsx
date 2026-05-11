@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-import { addFriend, listFriends } from "@/lib/frontend-api";
+import { addFriend, listFriends, removeFriend } from "@/lib/frontend-api";
+import { useAuthGuard } from "@/lib/use-auth-guard";
 import type { FriendProfile } from "@/lib/frontend-api";
 
 function getErrorMessage(error: unknown): string {
@@ -14,10 +15,12 @@ function formatLastSeen(timestamp: string): string {
 }
 
 export default function FriendsPage() {
+  const { isChecking } = useAuthGuard();
   const [friends, setFriends] = useState<FriendProfile[]>([]);
   const [newFriendName, setNewFriendName] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
+  const [removingFriendId, setRemovingFriendId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
 
@@ -34,8 +37,19 @@ export default function FriendsPage() {
   }
 
   useEffect(() => {
+    if (isChecking) {
+      return;
+    }
     void refreshFriends();
-  }, []);
+  }, [isChecking]);
+
+  if (isChecking) {
+    return (
+      <section className="surface-card p-6">
+        <p className="text-sm muted-text">Loading your friend list...</p>
+      </section>
+    );
+  }
 
   async function handleAddFriend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -52,6 +66,22 @@ export default function FriendsPage() {
       setErrorMessage(getErrorMessage(error));
     } finally {
       setIsAdding(false);
+    }
+  }
+
+  async function handleRemoveFriend(friendId: string) {
+    setErrorMessage("");
+    setSuccessMessage("");
+    setRemovingFriendId(friendId);
+    try {
+      await removeFriend(friendId);
+      const nextFriends = friends.filter((friend) => friend.id !== friendId);
+      setFriends(nextFriends);
+      setSuccessMessage("Friend removed from your list.");
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error));
+    } finally {
+      setRemovingFriendId(null);
     }
   }
 
@@ -116,12 +146,22 @@ export default function FriendsPage() {
                     {friend.online ? "Online" : "Offline"}
                   </span>
                 </div>
-                <Link
-                  href={`/play?mode=peer&friendId=${friend.id}`}
-                  className="btn-primary mt-3 inline-block px-3 py-1.5 text-sm"
-                >
-                  Challenge to peer game
-                </Link>
+                <div className="mt-3 flex gap-2">
+                  <Link
+                    href={`/play?mode=peer&friendId=${friend.id}`}
+                    className="btn-primary flex-1 inline-block px-3 py-1.5 text-sm text-center"
+                  >
+                    Challenge
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveFriend(friend.id)}
+                    disabled={removingFriendId === friend.id}
+                    className="rounded border border-red-400 bg-red-50 px-3 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {removingFriendId === friend.id ? "Removing..." : "Remove"}
+                  </button>
+                </div>
               </article>
             ))}
           </div>

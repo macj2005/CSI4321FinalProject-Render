@@ -1,14 +1,27 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useState } from "react";
-import { signUpUser } from "@/lib/frontend-api";
+import { useRouter } from "next/navigation";
+import { FormEvent, useEffect, useState } from "react";
+import { getSessionUser, signUpUser } from "@/lib/frontend-api";
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unexpected sign-up error.";
 }
 
+function getPostAuthPath(): string {
+  if (typeof window === "undefined") {
+    return "/profile";
+  }
+  const nextPath = new URLSearchParams(window.location.search).get("next");
+  if (!nextPath || !nextPath.startsWith("/")) {
+    return "/profile";
+  }
+  return nextPath;
+}
+
 export default function SignUpPage() {
+  const router = useRouter();
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -33,6 +46,8 @@ export default function SignUpPage() {
       setSuccessMessage(`Account created for ${user.username}.`);
       setPassword("");
       setConfirmPassword("");
+      router.push(getPostAuthPath());
+      router.refresh();
     } catch (error) {
       setErrorMessage(getErrorMessage(error));
     } finally {
@@ -40,12 +55,24 @@ export default function SignUpPage() {
     }
   }
 
+  useEffect(() => {
+    let isMounted = true;
+    void getSessionUser().then((user) => {
+      if (!isMounted || !user) {
+        return;
+      }
+      router.replace(getPostAuthPath());
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [router]);
+
   return (
     <section className="mx-auto w-full max-w-xl surface-card p-6">
       <h1 className="text-2xl font-bold">Create Account / Sign Up</h1>
       <p className="mt-2 text-sm muted-text">
-        This is frontend-only for now. Credentials are stored locally until the
-        Rust backend auth endpoints are connected.
+        Create your account to unlock profile features, friend matches, and broadcast games.
       </p>
 
       <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
