@@ -87,6 +87,81 @@ const STORAGE_KEYS = {
 
 const BROADCAST_TITLE_SUFFIX = "'s broadcast";
 
+function rustProxyPath(path: string): string {
+  if (!path.startsWith("/")) {
+    return `/api/rust/${path}`;
+  }
+  return `/api/rust${path}`;
+}
+
+function errorMessageFromPayload(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") {
+    return null;
+  }
+
+  const record = payload as Record<string, unknown>;
+  const error = record.error;
+  if (typeof error === "string" && error.trim()) {
+    return error;
+  }
+
+  const message = record.message;
+  if (typeof message === "string" && message.trim()) {
+    return message;
+  }
+
+  return null;
+}
+
+async function rustJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
+
+  const response = await fetch(rustProxyPath(path), {
+    ...init,
+    headers,
+  });
+
+  const contentType = response.headers.get("content-type") ?? "";
+  const payload = contentType.includes("application/json")
+    ? await response.json().catch(() => null)
+    : await response.text().catch(() => null);
+
+  if (!response.ok) {
+    const message =
+      errorMessageFromPayload(payload) ??
+      (typeof payload === "string" && payload.trim() ? payload : null) ??
+      `Rust API error (${response.status})`;
+    throw new Error(message);
+  }
+
+  return payload as T;
+}
+
+async function rustJsonOptional<T>(path: string): Promise<T | null> {
+  const response = await fetch(rustProxyPath(path));
+  if (response.status === 404) {
+    return null;
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  const payload = contentType.includes("application/json")
+    ? await response.json().catch(() => null)
+    : await response.text().catch(() => null);
+
+  if (!response.ok) {
+    const message =
+      errorMessageFromPayload(payload) ??
+      (typeof payload === "string" && payload.trim() ? payload : null) ??
+      `Rust API error (${response.status})`;
+    throw new Error(message);
+  }
+
+  return payload as T;
+}
+
 function isBrowserStorageAvailable(): boolean {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
 }
@@ -331,32 +406,33 @@ export async function logoutUser(): Promise<void> {
   writeStorage(STORAGE_KEYS.session, { userId: null });
 }
 
-// TODO: Replace localStorage with Rust backend game creation API.
+// Wired to Rust backend via Next.js proxy: POST /api/games then PATCH /api/games/:id
+// to ensure a valid FEN is stored (backend currently initializes games with non-standard FEN).
 export async function createGame(input: CreateGameInput): Promise<ChessGameRecord> {
-  ensureSeedData();
+  const hostName = input.hostName.trim() || "Guest";
 
-  const now = getNowIso();
-  const newGame: ChessGameRecord = {
-    id: createId("game"),
-    title: inferGameTitle(input),
-    mode: input.mode,
-    status: "active",
-    hostUserId: input.hostUserId ?? null,
-    hostName: input.hostName.trim() || "Guest",
-    peerFriendId: input.peerFriendId ?? null,
-    peerFriendName: input.peerFriendName?.trim() || null,
-    fen: INITIAL_FEN,
-    turn: "w",
-    moveHistory: [],
-    viewerCount: 0,
-    createdAt: now,
-    updatedAt: now,
-  };
+  const created = await rustJson<ChessGameRecord>("/api/games", {
+    method: "POST",
+    body: JSON.stringify({
+      mode: input.mode,
+      title: input.title,
+      hostName,
+      hostUserId: input.hostUserId ?? undefined,
+      peerFriendId: input.peerFriendId ?? undefined,
+      peerFriendName: input.peerFriendName ?? undefined,
+    }),
+  });
 
-  const games = readStorage<ChessGameRecord[]>(STORAGE_KEYS.games, []);
-  games.push(newGame);
-  writeStorage(STORAGE_KEYS.games, games);
-  return newGame;
+  // Normalize to a real FEN so react-chessboard can render the position.
+  return rustJson<ChessGameRecord>(`/api/games/${encodeURIComponent(created.id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      fen: INITIAL_FEN,
+      turn: "w",
+      moveHistory: [],
+      status: "active",
+    }),
+  });
 }
 
 // TODO: Replace localStorage with Rust backend friends-list API.
@@ -409,65 +485,52 @@ export async function addFriend(displayName: string): Promise<FriendProfile> {
   return newFriend;
 }
 
-// TODO: Replace localStorage with Rust backend active-game listing API.
+// Wired to Rust backend via Next.js proxy: GET /api/games/broadcast
 export async function listBroadcastGames(): Promise<ChessGameRecord[]> {
-  ensureSeedData();
-
-  const games = readStorage<ChessGameRecord[]>(STORAGE_KEYS.games, []);
-  return games
-    .filter((game) => game.mode === "broadcast" && game.status === "active")
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const games = await rustJson<ChessGameRecord[]>("/api/games/broadcast");
+  return games.map((game) =>
+    game.fen.includes("/") ? game : { ...game, fen: INITIAL_FEN },
+  );
 }
 
-// TODO: Replace localStorage with Rust backend game lookup API.
+// Wired to Rust backend via Next.js proxy: GET /api/games/:id
 export async function getGameById(gameId: string): Promise<ChessGameRecord | null> {
-  ensureSeedData();
-  const games = readStorage<ChessGameRecord[]>(STORAGE_KEYS.games, []);
-  return games.find((game) => game.id === gameId) ?? null;
-}
-
-// TODO: Replace localStorage with Rust backend move/state update API.
-export async function updateGameState(input: UpdateGameInput): Promise<ChessGameRecord> {
-  ensureSeedData();
-
-  const games = readStorage<ChessGameRecord[]>(STORAGE_KEYS.games, []);
-  const gameIndex = games.findIndex((game) => game.id === input.gameId);
-  if (gameIndex === -1) {
-    throw new Error("Unable to update game state: game not found.");
+  const game = await rustJsonOptional<ChessGameRecord>(
+    `/api/games/${encodeURIComponent(gameId)}`,
+  );
+  if (!game) {
+    return null;
   }
 
-  const nextGame: ChessGameRecord = {
-    ...games[gameIndex],
-    fen: input.fen,
-    turn: input.turn,
-    moveHistory: [...input.moveHistory],
-    status: input.status,
-    updatedAt: getNowIso(),
-  };
+  // Backend may return non-standard FEN strings (e.g., "startpos").
+  // For rendering, fall back to the standard initial FEN if needed.
+  if (!game.fen.includes("/")) {
+    return { ...game, fen: INITIAL_FEN };
+  }
 
-  games[gameIndex] = nextGame;
-  writeStorage(STORAGE_KEYS.games, games);
-  return nextGame;
+  return game;
 }
 
-// TODO: Replace localStorage with Rust backend spectator join API.
-export async function joinGameAsViewer(gameId: string): Promise<ChessGameRecord> {
-  ensureSeedData();
+// Wired to Rust backend via Next.js proxy: PATCH /api/games/:id
+// This persists the frontend-computed FEN/turn/history.
+export async function updateGameState(input: UpdateGameInput): Promise<ChessGameRecord> {
+  return rustJson<ChessGameRecord>(`/api/games/${encodeURIComponent(input.gameId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      fen: input.fen,
+      turn: input.turn,
+      moveHistory: input.moveHistory,
+      status: input.status,
+    }),
+  });
+}
 
-  const games = readStorage<ChessGameRecord[]>(STORAGE_KEYS.games, []);
-  const gameIndex = games.findIndex((game) => game.id === gameId);
-  if (gameIndex === -1) {
+// Viewer/spectate endpoint is not available yet in the Rust backend.
+// Keep this as a best-effort no-op so the watcher UI can load without failing.
+export async function joinGameAsViewer(gameId: string): Promise<ChessGameRecord> {
+  const game = await getGameById(gameId);
+  if (!game) {
     throw new Error("Unable to join game: game not found.");
   }
-
-  const current = games[gameIndex];
-  const updated: ChessGameRecord = {
-    ...current,
-    viewerCount: current.viewerCount + 1,
-    updatedAt: getNowIso(),
-  };
-
-  games[gameIndex] = updated;
-  writeStorage(STORAGE_KEYS.games, games);
-  return updated;
+  return game;
 }
