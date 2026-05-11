@@ -44,6 +44,12 @@ pub struct MakeMoveRequest {
     pub promotion: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpectateGameRequest {
+    pub user_id: String,
+}
+
 /// struct outlining the JSON response for all /game endpoints.
 /// some info may not be used. Feel free to add
 #[derive(Serialize)]

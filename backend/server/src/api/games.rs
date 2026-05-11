@@ -265,6 +265,40 @@ async fn make_move(
     Ok(Json(game_to_response(game)))
 }
 
+/// POST: spectate a game
+async fn spectate_game(
+    State(state): State<SharedState>,
+    Path(game_id): Path<String>,
+    Json(payload): Json<SpectateGameRequest>,
+) -> Result<Json<GameResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let mut state = state.lock().await;
+    let game_id = GameId(game_id);
+    let spectator_id = UserId(payload.user_id);
+
+    let game = state.games.get_mut(&game_id).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(ErrorResponse {
+                error: "Game not found".to_string(),
+            }),
+        )
+    })?;
+
+    if game.white.as_ref() == Some(&spectator_id) || game.black.as_ref() == Some(&spectator_id) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                error: "Players in the game cannot spectate it".to_string(),
+            })
+        ));
+    }
+
+    game.spectators.insert(spectator_id);
+    game.touch();
+
+    Ok(Json(game_to_response(game)))
+}
+
 /// routes function. Determines what is exposed on what route for what method.
 /// linked to api.rs for the master route
 pub fn routes() -> Router<SharedState> {
@@ -273,6 +307,7 @@ pub fn routes() -> Router<SharedState> {
         .route("/api/games/:gameId", get(get_game).patch(update_game))
         .route("/api/games/:gameId/join", post(join_game))
         .route("/api/games/:gameId/move", post(make_move))
+        .route("/api/games/:gameId/spectate", post(spectate_game))
         .route("/api/games/broadcast", get(list_broadcast_games))
 
 }
